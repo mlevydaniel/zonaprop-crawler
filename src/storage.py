@@ -24,9 +24,14 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def utc_now_iso() -> str:
+    return utc_now().isoformat()
+
+
 def listing_to_row(listing: Listing, search_name: str, today: date) -> Dict:
     price = parse_int(listing.price)
     m2_total = parse_float(listing.total_area)
+    scraped_at = utc_now_iso()
     return {
         'listing_id': str(listing.id),
         'search_name': search_name,
@@ -53,10 +58,11 @@ def listing_to_row(listing: Listing, search_name: str, today: date) -> Dict:
         'description': listing.description,
         'features': json.dumps(listing.features or [], ensure_ascii=False),
         'price_per_m2': price_per_m2(price, m2_total),
-        'first_seen': today.isoformat(),
-        'last_seen': today.isoformat(),
+        'scraped_at': scraped_at,
+        'first_seen': scraped_at,
+        'last_seen': scraped_at,
         'is_live': True,
-        'updated_at': utc_now().isoformat(),
+        'updated_at': scraped_at,
     }
 
 
@@ -201,12 +207,14 @@ class LocalStorage(StorageBackend):
         ids = {str(listing_id) for listing_id in listing_ids}
         for row in self.listings:
             if row.get('search_name') == search_name and row.get('listing_id') in ids:
-                row['last_seen'] = today.isoformat()
+                now = utc_now_iso()
+                row['last_seen'] = now
+                row['scraped_at'] = now
                 row['is_live'] = True
                 row['missing_run_count'] = 0
                 row['first_missing_date'] = None
                 row['delisted_date'] = None
-                row['updated_at'] = utc_now().isoformat()
+                row['updated_at'] = now
         self._write(self.listings_path, self.listings)
 
     def apply_liveness(
@@ -230,24 +238,26 @@ class LocalStorage(StorageBackend):
             if row.get('search_name') != search_name:
                 continue
             listing_id = row['listing_id']
+            now = utc_now_iso()
             if listing_id in live_ids:
-                row['last_seen'] = today.isoformat()
+                row['last_seen'] = now
+                row['scraped_at'] = now
                 row['is_live'] = True
                 row['missing_run_count'] = 0
                 row['first_missing_date'] = None
                 row['delisted_date'] = None
-                row['updated_at'] = utc_now().isoformat()
+                row['updated_at'] = now
                 continue
 
             missing = int(row.get('missing_run_count') or 0) + 1
             row['missing_run_count'] = missing
             if not row.get('first_missing_date'):
-                row['first_missing_date'] = today.isoformat()
+                row['first_missing_date'] = now
             if missing >= delist_after_missing_runs and not row.get('delisted_date'):
                 row['delisted_date'] = row['first_missing_date']
                 row['is_live'] = False
                 delisted_today.append(dict(row))
-            row['updated_at'] = utc_now().isoformat()
+            row['updated_at'] = now
 
         self._write(self.listings_path, self.listings)
         return delisted_today
@@ -282,10 +292,11 @@ class BigQueryStorage(StorageBackend):
         ('description', 'STRING'),
         ('features', 'STRING'),
         ('price_per_m2', 'FLOAT64'),
-        ('first_seen', 'DATE'),
-        ('last_seen', 'DATE'),
-        ('delisted_date', 'DATE'),
-        ('first_missing_date', 'DATE'),
+        ('scraped_at', 'TIMESTAMP'),
+        ('first_seen', 'TIMESTAMP'),
+        ('last_seen', 'TIMESTAMP'),
+        ('delisted_date', 'TIMESTAMP'),
+        ('first_missing_date', 'TIMESTAMP'),
         ('missing_run_count', 'INT64'),
         ('is_live', 'BOOL'),
         ('updated_at', 'TIMESTAMP'),
@@ -362,12 +373,42 @@ class BigQueryStorage(StorageBackend):
 
         table_id = self.table_id(name)
         try:
-            self.client.get_table(table_id)
+            table = self.client.get_table(table_id)
+            self._ensure_columns(table, schema_fields)
         except NotFound:
             logger.info('Creating BigQuery table %s', table_id)
             schema = [self.bigquery.SchemaField(field, field_type) for field, field_type in schema_fields]
             table = self.bigquery.Table(table_id, schema=schema)
             self.client.create_table(table)
+
+    def _ensure_columns(self, table, schema_fields) -> None:
+        """Add missing columns and widen DATE seen/delist fields to TIMESTAMP."""
+        existing = {field.name: field.field_type for field in table.schema}
+        table_id = table.full_table_id.replace(':', '.')
+        for name, field_type in schema_fields:
+            current = existing.get(name)
+            if current is None:
+                logger.info('Adding column %s.%s %s', table_id, name, field_type)
+                self.client.query(
+                    f'ALTER TABLE `{table_id}` ADD COLUMN IF NOT EXISTS {name} {field_type}'
+                ).result()
+                continue
+            if current == 'DATE' and field_type == 'TIMESTAMP':
+                self._migrate_date_column_to_timestamp(table_id, name)
+
+    def _migrate_date_column_to_timestamp(self, table_id: str, column: str) -> None:
+        tmp = f'{column}_ts'
+        logger.info('Migrating %s.%s from DATE to TIMESTAMP', table_id, column)
+        self.client.query(
+            f'ALTER TABLE `{table_id}` ADD COLUMN IF NOT EXISTS {tmp} TIMESTAMP'
+        ).result()
+        self.client.query(
+            f'UPDATE `{table_id}` SET {tmp} = TIMESTAMP({column}) WHERE {tmp} IS NULL AND {column} IS NOT NULL'
+        ).result()
+        self.client.query(f'ALTER TABLE `{table_id}` DROP COLUMN {column}').result()
+        self.client.query(
+            f'ALTER TABLE `{table_id}` RENAME COLUMN {tmp} TO {column}'
+        ).result()
 
     def _ensure_status_view(self) -> None:
         view_id = self.table_id('listing_status')
@@ -390,7 +431,12 @@ class BigQueryStorage(StorageBackend):
           delisted_date,
           first_missing_date,
           is_live,
-          DATE_DIFF(COALESCE(delisted_date, CURRENT_DATE()), first_seen, DAY) AS days_on_market
+          DATE_DIFF(
+            DATE(COALESCE(delisted_date, CURRENT_TIMESTAMP())),
+            DATE(first_seen),
+            DAY
+          ) AS days_on_market,
+          scraped_at
         FROM `{self.table_id('listings')}`
         """
         self.client.query(sql).result()
@@ -488,6 +534,7 @@ class BigQueryStorage(StorageBackend):
           features = COALESCE(S.features, T.features),
           price_per_m2 = COALESCE(S.price_per_m2, T.price_per_m2),
           last_seen = S.last_seen,
+          scraped_at = S.scraped_at,
           is_live = TRUE,
           delisted_date = NULL,
           first_missing_date = NULL,
@@ -497,13 +544,13 @@ class BigQueryStorage(StorageBackend):
           listing_id, search_name, url, title, barrio, address, price, currency, expenses,
           m2_total, m2_covered, rooms, bedrooms, bathrooms, parking_spaces, age,
           publisher_name, publisher_id, publisher_url, publication_date, publication_label,
-          photo_url, description, features, price_per_m2, first_seen, last_seen,
+          photo_url, description, features, price_per_m2, scraped_at, first_seen, last_seen,
           delisted_date, first_missing_date, missing_run_count, is_live, updated_at
         ) VALUES (
           S.listing_id, S.search_name, S.url, S.title, S.barrio, S.address, S.price, S.currency, S.expenses,
           S.m2_total, S.m2_covered, S.rooms, S.bedrooms, S.bathrooms, S.parking_spaces, S.age,
           S.publisher_name, S.publisher_id, S.publisher_url, S.publication_date, S.publication_label,
-          S.photo_url, S.description, S.features, S.price_per_m2, S.first_seen, S.last_seen,
+          S.photo_url, S.description, S.features, S.price_per_m2, S.scraped_at, S.first_seen, S.last_seen,
           NULL, NULL, 0, TRUE, S.updated_at
         )
         """
@@ -559,7 +606,8 @@ class BigQueryStorage(StorageBackend):
             return
         sql = f"""
         UPDATE `{self.table_id('listings')}`
-        SET last_seen = @today,
+        SET last_seen = CURRENT_TIMESTAMP(),
+            scraped_at = CURRENT_TIMESTAMP(),
             is_live = TRUE,
             missing_run_count = 0,
             first_missing_date = NULL,
@@ -569,7 +617,6 @@ class BigQueryStorage(StorageBackend):
           AND listing_id IN UNNEST(@listing_ids)
         """
         params = [
-            self.bigquery.ScalarQueryParameter('today', 'DATE', today.isoformat()),
             self.bigquery.ScalarQueryParameter('search_name', 'STRING', search_name),
             self.bigquery.ArrayQueryParameter('listing_ids', 'STRING', ids),
         ]
@@ -594,14 +641,13 @@ class BigQueryStorage(StorageBackend):
         sql = f"""
         UPDATE `{self.table_id('listings')}`
         SET missing_run_count = IFNULL(missing_run_count, 0) + 1,
-            first_missing_date = IFNULL(first_missing_date, @today),
+            first_missing_date = IFNULL(first_missing_date, CURRENT_TIMESTAMP()),
             updated_at = CURRENT_TIMESTAMP()
         WHERE search_name = @search_name
           AND listing_id NOT IN UNNEST(@listing_ids)
           AND IFNULL(is_live, TRUE) = TRUE
         """
         params = [
-            self.bigquery.ScalarQueryParameter('today', 'DATE', today.isoformat()),
             self.bigquery.ScalarQueryParameter('search_name', 'STRING', search_name),
             self.bigquery.ArrayQueryParameter('listing_ids', 'STRING', list(live_ids) or ['']),
         ]
@@ -631,7 +677,7 @@ class BigQueryStorage(StorageBackend):
         SELECT *
         FROM `{self.table_id('listings')}`
         WHERE search_name = @search_name
-          AND delisted_date = @today
+          AND DATE(delisted_date) = @today
         """
         select_params = [
             self.bigquery.ScalarQueryParameter('search_name', 'STRING', search_name),

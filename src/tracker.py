@@ -256,7 +256,8 @@ class Tracker:
                     updated = dict(existing)
                     updated['price'] = change['new_price']
                     updated['currency'] = change.get('currency') or existing.get('currency')
-                    updated['last_seen'] = today.isoformat()
+                    updated['last_seen'] = utc_now().isoformat()
+                    updated['scraped_at'] = utc_now().isoformat()
                     price_rows.append(updated)
             if price_rows:
                 self.storage.upsert_listings(price_rows)

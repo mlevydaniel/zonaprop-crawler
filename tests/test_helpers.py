@@ -3,10 +3,12 @@ import unittest
 from bs4 import BeautifulSoup
 
 from src.models import Listing
+from src.reports import build_report_payload, render_markdown
 from src.repositories import ZonapropRepository
+from src.storage import listing_to_row
 from src.url_builder import build_search_url, page_url, with_recent_sort
 from src.utils import clean_price_string, parse_int, price_per_m2, usable_address
-from datetime import date
+from datetime import date, datetime
 
 
 SEARCH = {
@@ -128,6 +130,88 @@ class AddressTests(unittest.TestCase):
         details = repo._extract_detail_metadata(soup)
         self.assertNotIn('location_address', details)
         self.assertEqual(details.get('price'), '319000')
+
+
+class ReportTests(unittest.TestCase):
+    def test_report_lists_only_new_listings(self):
+        payload = build_report_payload(
+            date(2026, 12, 31),
+            [{
+                'name': 'compra-depto',
+                'new_listings': [{
+                    'listing_id': '61069237',
+                    'barrio': 'Palermo, Capital Federal',
+                    'address': 'Salguero al 3000',
+                    'rooms': 3,
+                    'bedrooms': 2,
+                    'bathrooms': 2,
+                    'm2_total': 99,
+                    'm2_covered': 90,
+                    'parking_spaces': 1,
+                    'age': 20,
+                    'expenses': 378000,
+                    'price': 319000,
+                    'currency': 'USD',
+                    'url': 'https://www.zonaprop.com.ar/example-61069237.html',
+                }],
+                'delisted': [{'listing_id': '1'}],
+                'price_changes': [{'listing_id': '2'}],
+            }],
+            {'mode': 'all', 'dry_run': True, 'success': True},
+        )
+        markdown = render_markdown(payload)
+        self.assertIn('Salguero al 3000', markdown)
+        self.assertIn('USD/m²: 3222', markdown)
+        self.assertIn('https://www.zonaprop.com.ar/example-61069237.html', markdown)
+        self.assertNotIn('Delisted today', markdown)
+        self.assertNotIn('Price changes', markdown)
+        self.assertNotIn('Dry run', markdown)
+        self.assertNotIn('Liveness crawl', markdown)
+        self.assertEqual(list(payload['searches'][0].keys()), ['name', 'new_listings'])
+        self.assertNotIn('run', payload)
+
+    def test_report_says_when_there_are_no_new_listings(self):
+        payload = build_report_payload(
+            date(2026, 12, 31),
+            [{'name': 'compra-depto', 'new_listings': []}],
+            {},
+        )
+        markdown = render_markdown(payload)
+        self.assertIn('No new listings today.', markdown)
+        self.assertEqual(markdown.count('No new listings today.'), 1)
+
+    def test_report_omits_placeholder_address(self):
+        payload = build_report_payload(
+            date(2026, 12, 31),
+            [{'name': 'compra-depto', 'new_listings': [{
+                'listing_id': '1',
+                'address': 'Contactá al anunciante',
+                'price': 300000,
+                'currency': 'USD',
+                'm2_total': 100,
+            }]}],
+            {},
+        )
+        self.assertIsNone(payload['searches'][0]['new_listings'][0]['address'])
+        self.assertIn('Address: s/d', render_markdown(payload))
+
+
+class TimestampTests(unittest.TestCase):
+    def test_listing_row_stores_utc_scraped_at(self):
+        listing = Listing(
+            id='61069237',
+            date=date.today(),
+            price='319000',
+            currency='USD',
+            total_area='99',
+            location_address='Salguero al 3000',
+        )
+        row = listing_to_row(listing, 'compra-depto', date.today())
+        self.assertIn('T', row['scraped_at'])
+        self.assertEqual(row['scraped_at'], row['first_seen'])
+        self.assertEqual(row['scraped_at'], row['last_seen'])
+        parsed = datetime.fromisoformat(row['scraped_at'])
+        self.assertIsNotNone(parsed.tzinfo)
 
 
 if __name__ == '__main__':

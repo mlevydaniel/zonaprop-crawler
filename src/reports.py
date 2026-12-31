@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-from src.utils import parse_int, price_per_m2
+from src.utils import parse_float, parse_int, price_per_m2, usable_address
 
 
 BA_TZ = ZoneInfo('America/Argentina/Buenos_Aires')
@@ -24,20 +24,50 @@ def _fmt_price(price, currency) -> str:
     return f'{currency or ""} {amount}'.strip()
 
 
-def _days_on_market(row: Dict, today: date) -> Optional[int]:
-    first_seen = row.get('first_seen')
-    if not first_seen:
+def _fmt_number(value) -> str:
+    if value is None or value == '':
+        return 's/d'
+    return str(value)
+
+
+def _usd_per_m2(item: Dict) -> Optional[int]:
+    ppm2 = item.get('price_per_m2')
+    if ppm2 is None:
+        ppm2 = price_per_m2(item.get('price'), item.get('m2_total') or item.get('total_area'))
+    if ppm2 is None:
         return None
-    if hasattr(first_seen, 'isoformat'):
-        start = first_seen
-    else:
-        start = date.fromisoformat(str(first_seen)[:10])
-    end_raw = row.get('delisted_date') or today
-    if hasattr(end_raw, 'isoformat') and not isinstance(end_raw, str):
-        end = end_raw
-    else:
-        end = date.fromisoformat(str(end_raw)[:10])
-    return (end - start).days
+    return int(round(float(ppm2)))
+
+
+def _listing_report_row(item: Dict) -> Dict:
+    address = usable_address(item.get('address') or item.get('location_address'))
+    price = item.get('price')
+    if not isinstance(price, (int, float)):
+        price = parse_int(price)
+    m2_total = item.get('m2_total')
+    if m2_total is None:
+        m2_total = parse_float(item.get('total_area'))
+    m2_covered = item.get('m2_covered')
+    if m2_covered is None:
+        m2_covered = parse_float(item.get('covered_area'))
+    return {
+        'listing_id': item.get('listing_id') or item.get('id'),
+        'barrio': item.get('barrio') or item.get('location_area'),
+        'address': address,
+        'rooms': item.get('rooms'),
+        'bedrooms': item.get('bedrooms'),
+        'bathrooms': item.get('bathrooms'),
+        'm2_total': m2_total,
+        'm2_covered': m2_covered,
+        'parking_spaces': item.get('parking_spaces'),
+        'age': item.get('age'),
+        'expenses': item.get('expenses'),
+        'price': price,
+        'currency': item.get('currency'),
+        'price_per_m2': _usd_per_m2({**item, 'price': price, 'm2_total': m2_total}),
+        'url': item.get('url'),
+        'scraped_at': item.get('scraped_at'),
+    }
 
 
 def build_report_payload(
@@ -45,12 +75,20 @@ def build_report_payload(
     search_results: List[Dict],
     run_meta: Dict,
 ) -> Dict:
+    """Build the daily report payload with only that day's new listings."""
+    searches = []
+    for search in search_results or []:
+        searches.append({
+            'name': search.get('name'),
+            'new_listings': [
+                _listing_report_row(item) for item in (search.get('new_listings') or [])
+            ],
+        })
     return {
         'report_date': report_date.isoformat(),
         'generated_at': datetime.now(BA_TZ).isoformat(),
         'timezone': 'America/Argentina/Buenos_Aires',
-        'run': run_meta,
-        'searches': search_results,
+        'searches': searches,
     }
 
 
@@ -59,112 +97,38 @@ def render_markdown(payload: Dict) -> str:
     lines = [
         f'# Zonaprop daily report — {report_date}',
         '',
-        f"Generated at {payload.get('generated_at')} ({payload.get('timezone')}).",
-        '',
     ]
-
-    run = payload.get('run') or {}
-    lines.extend([
-        '## Run',
-        '',
-        f"- Mode: `{run.get('mode')}`",
-        f"- Dry run: `{run.get('dry_run')}`",
-        f"- Success: `{run.get('success')}`",
-        '',
-    ])
 
     for search in payload.get('searches') or []:
         name = search.get('name')
-        lines.extend([f'## Search `{name}`', ''])
-
         new_listings = search.get('new_listings') or []
-        lines.append(f'### New listings ({len(new_listings)})')
-        lines.append('')
+        lines.extend([f'## Search `{name}`', ''])
         if not new_listings:
             lines.append('No new listings today.')
             lines.append('')
-        else:
-            lines.append('| ID | Barrio | Price | m² | USD/m² | Amb. | Link |')
-            lines.append('| --- | --- | --- | --- | --- | --- | --- |')
-            for item in new_listings:
-                ppm2 = item.get('price_per_m2')
-                if ppm2 is None:
-                    ppm2 = price_per_m2(item.get('price'), item.get('m2_total') or item.get('total_area'))
-                lines.append(
-                    '| {id} | {barrio} | {price} | {m2} | {ppm2} | {rooms} | {url} |'.format(
-                        id=item.get('listing_id') or item.get('id'),
-                        barrio=item.get('barrio') or item.get('location_area') or '',
-                        price=_fmt_price(item.get('price'), item.get('currency')),
-                        m2=item.get('m2_total') or item.get('total_area') or '',
-                        ppm2=ppm2 if ppm2 is not None else '',
-                        rooms=item.get('rooms') or '',
-                        url=item.get('url') or '',
-                    )
-                )
-            lines.append('')
+            continue
 
-        delisted = search.get('delisted') or []
-        lines.append(f'### Delisted today ({len(delisted)})')
+        lines.append(f'{len(new_listings)} new listing(s).')
         lines.append('')
-        if not delisted:
-            lines.append('No listings were marked as delisted today.')
-            lines.append('')
-        else:
-            lines.append('| ID | Barrio | Price | Days on market | Link |')
-            lines.append('| --- | --- | --- | --- | --- |')
-            for item in delisted:
-                days = item.get('days_on_market')
-                if days is None:
-                    days = _days_on_market(item, date.fromisoformat(report_date))
-                lines.append(
-                    '| {id} | {barrio} | {price} | {days} | {url} |'.format(
-                        id=item.get('listing_id') or item.get('id'),
-                        barrio=item.get('barrio') or '',
-                        price=_fmt_price(item.get('price'), item.get('currency')),
-                        days=days if days is not None else '',
-                        url=item.get('url') or '',
-                    )
-                )
-            lines.append('')
-
-        changes = search.get('price_changes') or []
-        lines.append(f'### Price changes ({len(changes)})')
-        lines.append('')
-        if not changes:
-            lines.append('No price changes detected.')
-            lines.append('')
-        else:
-            lines.append('| ID | Old price | New price | Link |')
-            lines.append('| --- | --- | --- | --- |')
-            for item in changes:
-                lines.append(
-                    '| {id} | {old} | {new} | {url} |'.format(
-                        id=item.get('listing_id'),
-                        old=_fmt_price(item.get('old_price'), item.get('currency')),
-                        new=_fmt_price(item.get('new_price'), item.get('currency')),
-                        url=item.get('url') or '',
-                    )
-                )
-            lines.append('')
-
-        liveness = search.get('liveness') or {}
-        if liveness:
+        for item in new_listings:
+            address = item.get('address')
+            ppm2 = item.get('price_per_m2')
+            currency = item.get('currency') or ''
             lines.extend([
-                '### Liveness crawl',
+                f"### {item.get('listing_id') or 's/d'} — {item.get('barrio') or 's/d'}",
                 '',
-                f"- Complete: `{liveness.get('complete')}`",
-                f"- Pages fetched: {liveness.get('pages_fetched')} / {liveness.get('pages_expected')}",
-                f"- Live listing IDs: {liveness.get('live_count')}",
-                '',
-            ])
-
-        new_meta = search.get('new_mode') or {}
-        if new_meta:
-            lines.extend([
-                '### New-listings crawl',
-                '',
-                f"- Pages fetched: {new_meta.get('pages_fetched')}",
-                f"- Stopped because: {new_meta.get('stop_reason')}",
+                f"- Address: {address}" if address else '- Address: s/d',
+                f"- Ambientes: {_fmt_number(item.get('rooms'))}",
+                f"- Dormitorios: {_fmt_number(item.get('bedrooms'))}",
+                f"- Baños: {_fmt_number(item.get('bathrooms'))}",
+                f"- m² total: {_fmt_number(item.get('m2_total'))}",
+                f"- m² cubiertos: {_fmt_number(item.get('m2_covered'))}",
+                f"- Cochera: {_fmt_number(item.get('parking_spaces'))}",
+                f"- Antigüedad: {_fmt_number(item.get('age'))}",
+                f"- Expensas: {_fmt_number(item.get('expenses'))}",
+                f"- Price: {_fmt_price(item.get('price'), currency)}",
+                f"- {currency or 'USD'}/m²: {ppm2 if ppm2 is not None else 's/d'}",
+                f"- Link: {item.get('url') or 's/d'}",
                 '',
             ])
 

@@ -113,11 +113,13 @@ Dataset: `zonaprop` (configurable).
 **`listings`** — one row per `(search_name, listing_id)` with full details:
 id, search, url, title, barrio, address, price, currency, expensas, m²,
 ambientes, dormitorios, baños, cochera, antigüedad, publisher, publication
-date, photo, description, `first_seen`, `last_seen`, `delisted_date`.
+date, photo, description, `scraped_at`, `first_seen`, `last_seen`, `delisted_date`.
+Seen/delist fields are UTC timestamps. Startup adds missing columns and
+migrates older DATE columns to TIMESTAMP.
 
 **`listing_observations`** — daily snapshot:
 `observation_date`, `listing_id`, `search_name`, `live`, `price`, `currency`,
-`crawl_mode`.
+`crawl_mode`, `observed_at`.
 
 **`crawl_runs`** — success/failure and page counts for each mode.
 
@@ -141,7 +143,7 @@ not live **for that search**.
 
 ## Daily report
 
-Each run writes Markdown and JSON, even when there are zero new listings.
+Each run writes Markdown and JSON with only that day's new listings, even when there are zero. Delisting and price changes stay in BigQuery and are not included in the daily report.
 
 In production the report is stored in:
 

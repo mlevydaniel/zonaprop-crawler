@@ -159,6 +159,11 @@ def cmd_run(args) -> int:
     finally:
         service.close()
 
+    logger.info(
+        'Run finished success=%s mode=%s search=%s dry_run=%s',
+        success, args.mode, args.search, dry_run,
+    )
+
     payload = build_report_payload(
         report_date=today,
         search_results=search_results,
