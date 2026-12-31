@@ -6,3 +6,5 @@ deprecated/
 credentials.json
 token.pickle
 .env
+.pytest_cache/
+*.pyc

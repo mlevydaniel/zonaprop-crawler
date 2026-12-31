@@ -1,179 +1,199 @@
-# Zonaprop Crawler
+# Zonaprop Crawler / daily tracker
 
-Zonaprop Crawler is a small Python project that automates the scraping of
-real-estate listings from [Zonaprop](https://www.zonaprop.com.ar/) and
-exports them as structured JSON. It is designed as a simple, scriptable
-tool you can extend or integrate into your own analysis pipelines.
+This repository started as a small Python scraper for [Zonaprop](https://www.zonaprop.com.ar/)
+and now also runs as a **daily tracker**:
 
+1. **NEW mode** — sort a named search by most recent publication, open only
+   unknown listings, extract full details.
+2. **LIVENESS mode** — walk every results page, collect posting IDs (and card
+   prices), and mark stored listings as delisted when they disappear.
 
-### Features
+There is no public Zonaprop API, so both modes read the public HTML.
+Results are stored in **Google BigQuery**. Daily reports are written to
+BigQuery and to a **GCS bucket**.
 
-- **Paginated scraping**: follows Zonaprop result pages starting from a
-  configurable URL.
-- **Structured data model**: listings are represented by a `Listing`
-  dataclass and serialized to JSON.
-- **Detail-page enrichment**: for each listing card, the crawler fetches
-  the detail page to extract additional features (areas, rooms, publisher).
-- **Basic rate limiting & retries** via `ScraperService`.
-- **Telegram helpers**: simple utilities to send Telegram messages and
-  to retrieve your chat/user IDs using a bot.
+The original one-shot JSON export is still available as `python main.py`.
 
+VM provisioning and scheduling are intentionally left for a later change.
+
+## Features
+
+- Config-driven named searches (`config/searches.yaml`).
+- Two crawl modes per search, as above.
+- Random 3–7 second delay before each request (original anti-bot pacing).
+- Simple retries on failed fetches.
+- Headed Chromium via Playwright, because Cloudflare currently challenges
+  plain `requests` and headless browsers.
+- BigQuery tables for listings, daily observations, crawl runs and reports,
+  plus a `listing_status` view.
+- `--dry-run` writes local JSON instead of talking to GCP.
 
 ## Requirements
 
-- Python 3.9+ (recommended)
-- The following Python packages:
-  - `requests`
-  - `beautifulsoup4`
-  - `python-telegram-bot` (for the Telegram scripts)
-
-You can install these with:
+- Python 3.9+
+- For live fetches: Chromium/Chrome and a display (`xvfb-run` on a server)
 
 ```bash
-pip install requests beautifulsoup4 python-telegram-bot
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+playwright install --with-deps chromium
 ```
-
-
-## Project structure
-
-```text
-main.py                     # CLI entry point for the scraper
-src/
-  models.py                 # Listing dataclass and helpers
-  repositories.py           # ListingRepository + ZonapropRepository
-  scraper_manager.py        # Orchestrates repository across pages
-  services.py               # ScraperService (HTTP client, rate limiting)
-  utils.py                  # Text/HTML parsing utilities
-send_telegram_message.py    # Helper to send a message via Telegram Bot API
-start_telegram_bot.py       # Minimal bot to discover chat/user IDs
-README.md                   # This file
-```
-
 
 ## Configuration
 
-The core scraper does not require credentials, but you **must** provide:
+Edit `config/searches.yaml`.
 
-- A starting Zonaprop URL (default is configured in `main.py`).
-- The maximum number of pages to traverse.
+Search 1, `compra-depto`, is enabled:
 
-For the Telegram helper scripts you will need:
+- venta / departamentos
+- Belgrano, Colegiales, Saavedra, Palermo, Villa Crespo
+- 3 or 4 ambientes
+- 85–120 m²
+- USD 250,000–360,000
 
-- A **Telegram bot token** (obtained via `@BotFather`).
-- A **chat id** (which can be discovered with `start_telegram_bot.py`).
+A second search is left as a commented placeholder.
 
-It is strongly recommended to keep tokens and chat IDs outside of the
-source code (e.g. in environment variables or a `.env` file).
+Environment variables:
 
+| Variable | Purpose |
+| --- | --- |
+| `GCP_PROJECT` or `GOOGLE_CLOUD_PROJECT` | BigQuery / GCS project |
+| `BQ_DATASET` | Dataset name (default `zonaprop`) |
+| `GCS_BUCKET` | Reports bucket |
+| `ZONAPROP_CONFIG` | Optional path to the YAML file |
+
+On GCP, credentials come from Application Default Credentials
+(for example the VM's attached service account). Do not put a JSON key
+in the repository.
 
 ## Usage
 
-### 1. Run the scraper from the command line
-
-From the project root:
+### Daily tracker
 
 ```bash
-python main.py \
+# Production, with ADC
+xvfb-run -a python -m zonaprop run --search all --mode all
+
+# Only new listings
+xvfb-run -a python -m zonaprop run --search compra-depto --mode new
+
+# Only liveness
+xvfb-run -a python -m zonaprop run --search compra-depto --mode liveness
+
+# Local test, no BigQuery/GCS
+xvfb-run -a python -m zonaprop run --search compra-depto --mode new --dry-run --max-pages 1
+```
+
+`--dry-run` stores state under `storage/local/` and reports under
+`storage/reports/`.
+
+Create BigQuery tables without crawling:
+
+```bash
+python -m zonaprop init-bq
+```
+
+Exit codes: `0` ok, `1` unexpected error, `2` config, `3` blocked/empty
+fetch, `4` partial liveness crawl, `5` storage/report write failure.
+
+### Original scraper
+
+```bash
+xvfb-run -a python main.py \
   --max_pages 2 \
   --output zonaprop_listings.json \
   --url "https://www.zonaprop.com.ar/casas-departamentos-ph-alquiler-caballito.html"
 ```
 
-**Arguments**
+## BigQuery model
 
-- `--max_pages` (int, default: `2`):  
-  Maximum number of result pages to scrape. The scraper stops early if
-  there are fewer pages.
+Dataset: `zonaprop` (configurable).
 
-- `--output` (str, default: `zonaprop_caballito_rentals.json`):  
-  Path to the JSON file where results are saved.
+**`listings`** — one row per `(search_name, listing_id)` with full details:
+id, search, url, title, barrio, address, price, currency, expensas, m²,
+ambientes, dormitorios, baños, cochera, antigüedad, publisher, publication
+date, photo, description, `first_seen`, `last_seen`, `delisted_date`.
 
-- `--url` (str, default: a Caballito rentals URL):  
-  Starting Zonaprop search URL. You can change this to any compatible
-  Zonaprop listing search page.
+**`listing_observations`** — daily snapshot:
+`observation_date`, `listing_id`, `search_name`, `live`, `price`, `currency`,
+`crawl_mode`.
 
-The output JSON file will contain a list of listing objects as exported
-by `Listing.to_dict()`, with dates in ISO 8601 format.
+**`crawl_runs`** — success/failure and page counts for each mode.
 
+**`daily_reports`** — `report_date`, `search_name`, `markdown`, `json_payload`,
+`gcs_uri`.
 
-### 2. Discover your Telegram chat ID
+**`listing_status`** (view) — current status, including `days_on_market`.
 
-1. Create a bot with `@BotFather` and obtain a token.
-2. Edit `start_telegram_bot.py` and set:
+Writes use MERGE / upsert so re-running the same day does not duplicate rows.
 
-   ```python
-   BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
-   ```
+Delisting rules:
 
-3. Run:
+- A listing is marked delisted only after a **complete** liveness crawl.
+- If any page fails, missing IDs are **not** treated as delisted.
+- `delist_after_missing_runs` (default `1`) can require several consecutive
+  misses. `delisted_date` is the first day it was missing.
 
-   ```bash
-   python start_telegram_bot.py
-   ```
+Liveness is scoped to the named search. If a listing leaves the search
+filters (for example the price moves above USD 360,000), it is treated as
+not live **for that search**.
 
-4. Send any message to your bot from Telegram.  
-   The bot will reply with your **chat id** and **user id**, which you
-   can reuse in other scripts.
+## Daily report
 
+Each run writes Markdown and JSON, even when there are zero new listings.
 
-### 3. Send a test Telegram message
+In production the report is stored in:
 
-Use `send_telegram_message.py` either by importing it or running it
-directly.
+- BigQuery `daily_reports`
+- `gs://<GCS_BUCKET>/reports/YYYY-MM-DD.md`
+- `gs://<GCS_BUCKET>/reports/YYYY-MM-DD.json`
 
-**As a script**
+`--dry-run` writes the same files locally under `storage/reports/`.
 
-Edit the placeholders:
+## Project structure
 
-```python
-BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
-CHAT_ID = "YOUR_CHAT_ID"
-MESSAGE = "Hello, this is a test message from Python!"
+```text
+main.py                     # Original one-shot JSON scraper
+zonaprop/                   # python -m zonaprop ...
+config/searches.yaml        # Named searches and GCP defaults
+src/
+  models.py                 # Listing dataclass
+  repositories.py           # Zonaprop HTML parsing
+  scraper_manager.py        # Original multi-page loop
+  services.py               # Fetch client, random delays, retries
+  utils.py                  # Text/HTML helpers
+  url_builder.py            # Search URL + pagination
+  config.py                 # YAML + env
+  storage.py                # BigQuery / local dry-run / GCS
+  tracker.py                # NEW and LIVENESS modes
+  reports.py                # Markdown + JSON daily report
+other scripts/              # Telegram / notebook helpers (unchanged)
 ```
 
-Then run:
+## Anti-bot notes
 
-```bash
-python send_telegram_message.py
-```
+- The original random wait (3–7 seconds) is still applied before every fetch.
+- Failed fetches are retried a few times.
+- `requests` and headless Chromium currently receive a Cloudflare challenge
+  (`403` / "Just a moment...").
+- The tracker therefore uses **headed** Chromium. On a server this runs under
+  `xvfb-run`.
+- Datacenter IPs can still be challenged. If a run exits with code 3, check
+  the logs before trusting liveness/delist results.
 
-**As a library**
+## Limitations
 
-```python
-from send_telegram_message import send_telegram_message
+- Selectors follow Zonaprop's current `data-qa` attributes. If the layout
+  changes, update `ZonapropRepository`.
+- NEW mode stops when a full results page contains only already-known IDs.
+  It does not stop at the first known ID, because Zonaprop pins
+  "Super destacado" cards at the top.
+- First NEW run for a search treats every listing as new and will open many
+  detail pages. Later daily runs should only touch the first pages.
+- This project is for personal tracking. Respect Zonaprop's terms of use.
 
-response = send_telegram_message(
-    bot_token="YOUR_TELEGRAM_BOT_TOKEN",
-    chat_id="YOUR_CHAT_ID",
-    message="Hello from Zonaprop crawler!",
-)
-print(response)
-```
+## Telegram helpers
 
-
-## Limitations and notes
-
-- The scraper relies on Zonaprop's HTML structure and data-qa attributes.
-  If the site layout changes, the selectors in `ZonapropRepository`
-  may need to be updated.
-- A random delay is applied before each HTTP request; this is a simple
-  mechanism to be "polite" with the target site, but it does not replace
-  reading and respecting the site's terms of use and robots.txt.
-- This project is intended for educational and personal use. Make sure
-  you comply with Zonaprop's terms of service and local regulations
-  before running it at scale.
-
-
-## Development
-
-If you want to extend the project:
-
-- Add new fields to the `Listing` dataclass if you need more information
-  from the detail pages.
-- Add new repository implementations (e.g. for other portals) by
-  subclassing `ListingRepository`.
-- Add unit tests around `utils.py` and the parsing logic inside
-  `ZonapropRepository` using saved HTML fixtures.
-
-Contributions, experiments and refactors are welcome—this is a small,
-intentionally simple codebase meant to be hacked on.
+The scripts under `other scripts/` are unchanged. Keep tokens in environment
+variables, not in source.
