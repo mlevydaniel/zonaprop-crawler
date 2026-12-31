@@ -38,6 +38,7 @@ class Listing:
     publication_label: Optional[str] = None
     search_name: Optional[str] = None
     posting_type: Optional[str] = None
+    property_type: Optional[str] = None
 
     def update_details(self, details: dict):
         """

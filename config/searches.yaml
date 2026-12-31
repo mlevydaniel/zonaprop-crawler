@@ -32,7 +32,9 @@ searches:
   - name: compra-depto
     enabled: true
     operation: venta
-    property_type: departamentos
+    types:
+      - departamentos
+      - ph
     locations:
       - belgrano
       - colegiales
@@ -51,7 +53,9 @@ searches:
   # - name: compra-depto-2
   #   enabled: false
   #   operation: venta
-  #   property_type: departamentos
+  #   types:
+  #     - departamentos
+  #     - ph
   #   locations:
   #     - belgrano
   #   rooms_min: 3

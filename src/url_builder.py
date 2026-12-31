@@ -21,10 +21,15 @@ def build_search_url(search: dict, sort_recent: bool = False) -> str:
             return with_recent_sort(url)
         return url
 
-    property_type = search.get('property_type', 'departamentos')
+    types = search.get('types')
+    if not types:
+        property_type = search.get('property_type', 'departamentos')
+        types = property_type if isinstance(property_type, list) else [property_type]
+    # Zonaprop combined slug: departamentos-ph-venta-...
+    type_slug = '-'.join(str(item).strip() for item in types if item)
     operation = search.get('operation', 'venta')
     locations = search.get('locations') or []
-    parts = [property_type, operation]
+    parts = [type_slug, operation]
     parts.extend(locations)
 
     rooms_min = search.get('rooms_min')

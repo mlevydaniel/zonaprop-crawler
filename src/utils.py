@@ -117,6 +117,35 @@ def parse_feature_number(features, pattern) -> Optional[int]:
     return None
 
 
+def absolute_https_url(src: Optional[str]) -> Optional[str]:
+    """Return a usable absolute https URL for a photo or asset."""
+    if not src:
+        return None
+    src = src.strip()
+    if src.startswith('//'):
+        return 'https:' + src
+    if src.startswith('http://'):
+        return 'https://' + src[len('http://'):]
+    if src.startswith('https://'):
+        return src
+    return None
+
+
+def infer_property_type(url: Optional[str] = None, text: Optional[str] = None) -> Optional[str]:
+    """Infer departamentos vs ph from a listing URL or card/detail text."""
+    url_l = (url or '').lower()
+    if 'veclphin' in url_l or '/ph/' in url_l or url_l.endswith('/ph') or '-ph-' in url_l:
+        return 'ph'
+    if 'veclapin' in url_l or 'departamento' in url_l:
+        return 'departamentos'
+    text_l = (text or '').lower()
+    if re.search(r'(^|[^a-z])ph([^a-z]|$)', text_l):
+        return 'ph'
+    if 'departamento' in text_l:
+        return 'departamentos'
+    return None
+
+
 def absolute_zonaprop_url(href: Optional[str]) -> Optional[str]:
     if not href:
         return None

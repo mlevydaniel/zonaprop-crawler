@@ -46,7 +46,7 @@ Edit `config/searches.yaml`.
 
 Search 1, `compra-depto`, is enabled:
 
-- venta / departamentos
+- venta / departamentos and PH (`types: [departamentos, ph]`)
 - Belgrano, Colegiales, Saavedra, Palermo, Villa Crespo
 - 3 or 4 ambientes
 - 85–120 m²
@@ -113,7 +113,8 @@ Dataset: `zonaprop` (configurable).
 **`listings`** — one row per `(search_name, listing_id)` with full details:
 id, search, url, title, barrio, address, price, currency, expensas, m²,
 ambientes, dormitorios, baños, cochera, antigüedad, publisher, publication
-date, photo, description, `scraped_at`, `first_seen`, `last_seen`, `delisted_date`.
+date, photo, `property_type`, description, `scraped_at`, `first_seen`, `last_seen`, `delisted_date`.
+The cover photo is taken from the search card as a full `https` URL.
 Seen/delist fields are UTC timestamps. Startup adds missing columns and
 migrates older DATE columns to TIMESTAMP.
 

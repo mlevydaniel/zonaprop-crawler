@@ -17,6 +17,8 @@ from src.utils import (
     parse_feature_number,
     parse_int,
     absolute_zonaprop_url,
+    absolute_https_url,
+    infer_property_type,
     usable_address,
 )
 
@@ -200,9 +202,11 @@ class ZonapropRepository(ListingRepository):
             ]
 
         photo = None
-        img = card.select_one('img[src*="zonapropcdn"], img[data-src*="zonapropcdn"]')
+        img = card.select_one(
+            'img[src*="zonapropcdn"], img[data-src*="zonapropcdn"], img[src^="http"], img[data-src^="http"]'
+        )
         if img:
-            photo = img.get('src') or img.get('data-src')
+            photo = absolute_https_url(img.get('src') or img.get('data-src') or img.get('data-lazy'))
 
         description = safe_extract(card, '[data-qa="POSTING_CARD_DESCRIPTION"]')
         title = None
@@ -240,6 +244,7 @@ class ZonapropRepository(ListingRepository):
             photo_url=photo,
             publication_label=publication_label,
             posting_type=posting_type,
+            property_type=infer_property_type(listing_url, card.get_text(' ', strip=True)),
             total_area=str(parse_feature_number(features, r'([\d\.,]+)\s*m')) if parse_feature_number(features, r'([\d\.,]+)\s*m') else None,
             rooms=str(parse_feature_number(features, r'(\d+)\s*amb')) if parse_feature_number(features, r'(\d+)\s*amb') else None,
             bedrooms=str(parse_feature_number(features, r'(\d+)\s*dorm')) if parse_feature_number(features, r'(\d+)\s*dorm') else None,
@@ -381,9 +386,14 @@ class ZonapropRepository(ListingRepository):
                 if area and 'contact' not in area.lower():
                     details['location_area'] = area
 
-        img = soup.select_one('img[src*="zonapropcdn.com/avisos"]')
-        if img and img.get('src'):
-            details['photo_url'] = img.get('src')
+        img = soup.select_one('img[src*="zonapropcdn.com/avisos"], img[data-src*="zonapropcdn.com/avisos"]')
+        if img:
+            photo = absolute_https_url(img.get('src') or img.get('data-src'))
+            if photo:
+                details['photo_url'] = photo
+        inferred = infer_property_type(None, (soup.find('h1').get_text(' ', strip=True) if soup.find('h1') else None))
+        if inferred:
+            details['property_type'] = inferred
 
         date_match = re.search(r"'publicationDateFormatted'\s*:\s*'([^']+)'", html)
         if date_match:

@@ -7,14 +7,21 @@ from src.reports import build_report_payload, render_markdown
 from src.repositories import ZonapropRepository
 from src.storage import listing_to_row
 from src.url_builder import build_search_url, page_url, with_recent_sort
-from src.utils import clean_price_string, parse_int, price_per_m2, usable_address
+from src.utils import (
+    absolute_https_url,
+    clean_price_string,
+    infer_property_type,
+    parse_int,
+    price_per_m2,
+    usable_address,
+)
 from datetime import date, datetime
 
 
 SEARCH = {
     'name': 'compra-depto',
     'operation': 'venta',
-    'property_type': 'departamentos',
+    'types': ['departamentos', 'ph'],
     'locations': ['belgrano', 'colegiales', 'saavedra', 'palermo', 'villa-crespo'],
     'rooms_min': 3,
     'rooms_max': 4,
@@ -31,7 +38,7 @@ class UrlBuilderTests(unittest.TestCase):
         url = build_search_url(SEARCH, sort_recent=False)
         self.assertEqual(
             url,
-            'https://www.zonaprop.com.ar/departamentos-venta-belgrano-colegiales-saavedra-palermo-villa-crespo-desde-3-hasta-4-ambientes-85-120-m2-250000-360000-dolar.html',
+            'https://www.zonaprop.com.ar/departamentos-ph-venta-belgrano-colegiales-saavedra-palermo-villa-crespo-desde-3-hasta-4-ambientes-85-120-m2-250000-360000-dolar.html',
         )
 
     def test_recent_sort_suffix(self):
@@ -46,6 +53,12 @@ class UrlBuilderTests(unittest.TestCase):
     def test_with_recent_sort_is_idempotent(self):
         url = build_search_url(SEARCH, sort_recent=True)
         self.assertEqual(with_recent_sort(url), url)
+
+    def test_single_property_type_still_works(self):
+        search = dict(SEARCH)
+        search['types'] = ['departamentos']
+        url = build_search_url(search, sort_recent=False)
+        self.assertTrue(url.startswith('https://www.zonaprop.com.ar/departamentos-venta-'))
 
 
 class UtilsTests(unittest.TestCase):
@@ -130,6 +143,30 @@ class AddressTests(unittest.TestCase):
         details = repo._extract_detail_metadata(soup)
         self.assertNotIn('location_address', details)
         self.assertEqual(details.get('price'), '319000')
+
+    def test_card_stores_https_cover_photo_and_property_type(self):
+        html = '''
+        <div data-id="61069237" data-posting-type="PROPERTY"
+             data-to-posting="/propiedades/clasificado/veclapin-departamento-3-ambientes-61069237.html">
+          <img src="https://imgar.zonapropcdn.com/avisos/1/00/61/06/92/37/360x266/2101577701.jpg?isFirstImage=true"/>
+          <h2 data-qa="POSTING_CARD_PRICE">USD 319.000</h2>
+          <h4 class="postingLocations-module__location-address">Salguero al 3000</h4>
+        </div>
+        '''
+        card = BeautifulSoup(html, 'html.parser').select_one('[data-id]')
+        listing = ZonapropRepository(scraper_service=None).parse_listing_card(card)
+        self.assertEqual(
+            listing.photo_url,
+            'https://imgar.zonapropcdn.com/avisos/1/00/61/06/92/37/360x266/2101577701.jpg?isFirstImage=true',
+        )
+        self.assertEqual(listing.property_type, 'departamentos')
+
+    def test_ph_listing_url_is_classified_as_ph(self):
+        self.assertEqual(
+            infer_property_type('https://www.zonaprop.com.ar/propiedades/clasificado/veclphin-ph-en-venta-60791890.html'),
+            'ph',
+        )
+        self.assertEqual(absolute_https_url('//imgar.zonapropcdn.com/avisos/x.jpg'), 'https://imgar.zonapropcdn.com/avisos/x.jpg')
 
 
 class ReportTests(unittest.TestCase):

@@ -55,6 +55,7 @@ def listing_to_row(listing: Listing, search_name: str, today: date) -> Dict:
         'publication_date': listing.publication_date,
         'publication_label': listing.publication_label,
         'photo_url': listing.photo_url,
+        'property_type': listing.property_type,
         'description': listing.description,
         'features': json.dumps(listing.features or [], ensure_ascii=False),
         'price_per_m2': price_per_m2(price, m2_total),
@@ -289,6 +290,7 @@ class BigQueryStorage(StorageBackend):
         ('publication_date', 'STRING'),
         ('publication_label', 'STRING'),
         ('photo_url', 'STRING'),
+        ('property_type', 'STRING'),
         ('description', 'STRING'),
         ('features', 'STRING'),
         ('price_per_m2', 'FLOAT64'),
@@ -530,6 +532,7 @@ class BigQueryStorage(StorageBackend):
           publication_date = COALESCE(S.publication_date, T.publication_date),
           publication_label = COALESCE(S.publication_label, T.publication_label),
           photo_url = COALESCE(S.photo_url, T.photo_url),
+          property_type = COALESCE(S.property_type, T.property_type),
           description = COALESCE(S.description, T.description),
           features = COALESCE(S.features, T.features),
           price_per_m2 = COALESCE(S.price_per_m2, T.price_per_m2),
@@ -544,13 +547,13 @@ class BigQueryStorage(StorageBackend):
           listing_id, search_name, url, title, barrio, address, price, currency, expenses,
           m2_total, m2_covered, rooms, bedrooms, bathrooms, parking_spaces, age,
           publisher_name, publisher_id, publisher_url, publication_date, publication_label,
-          photo_url, description, features, price_per_m2, scraped_at, first_seen, last_seen,
+          photo_url, property_type, description, features, price_per_m2, scraped_at, first_seen, last_seen,
           delisted_date, first_missing_date, missing_run_count, is_live, updated_at
         ) VALUES (
           S.listing_id, S.search_name, S.url, S.title, S.barrio, S.address, S.price, S.currency, S.expenses,
           S.m2_total, S.m2_covered, S.rooms, S.bedrooms, S.bathrooms, S.parking_spaces, S.age,
           S.publisher_name, S.publisher_id, S.publisher_url, S.publication_date, S.publication_label,
-          S.photo_url, S.description, S.features, S.price_per_m2, S.scraped_at, S.first_seen, S.last_seen,
+          S.photo_url, S.property_type, S.description, S.features, S.price_per_m2, S.scraped_at, S.first_seen, S.last_seen,
           NULL, NULL, 0, TRUE, S.updated_at
         )
         """
