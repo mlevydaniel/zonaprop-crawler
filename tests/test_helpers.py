@@ -22,11 +22,12 @@ SEARCH = {
     'name': 'compra-depto',
     'operation': 'venta',
     'types': ['departamentos', 'ph'],
-    'locations': ['belgrano', 'colegiales', 'saavedra', 'palermo', 'villa-crespo'],
+    'locations': ['nunez', 'saavedra', 'las-canitas', 'palermo', 'villa-crespo', 'colegiales'],
     'rooms_min': 3,
     'rooms_max': 4,
-    'm2_min': 85,
-    'm2_max': 120,
+    'm2_min': 80,
+    'm2_max': None,
+    'm2_type': 'cubiertos',
     'price_min': 250000,
     'price_max': 360000,
     'currency': 'dolar',
@@ -38,8 +39,24 @@ class UrlBuilderTests(unittest.TestCase):
         url = build_search_url(SEARCH, sort_recent=False)
         self.assertEqual(
             url,
-            'https://www.zonaprop.com.ar/departamentos-ph-venta-belgrano-colegiales-saavedra-palermo-villa-crespo-desde-3-hasta-4-ambientes-85-120-m2-250000-360000-dolar.html',
+            'https://www.zonaprop.com.ar/departamentos-ph-venta-nunez-saavedra-las-canitas-palermo-villa-crespo-colegiales-desde-3-hasta-4-ambientes-mas-80-m2-cubiertos-250000-360000-dolar.html',
         )
+
+    def test_surface_max_is_optional(self):
+        search = dict(SEARCH)
+        search.pop('m2_max')
+        url = build_search_url(search, sort_recent=False)
+        self.assertIn('-mas-80-m2-cubiertos-', url)
+        self.assertNotIn('-120-m2', url)
+
+    def test_total_surface_range_still_works(self):
+        search = dict(SEARCH)
+        search['m2_type'] = 'total'
+        search['m2_min'] = 85
+        search['m2_max'] = 120
+        url = build_search_url(search, sort_recent=False)
+        self.assertIn('-85-120-m2-', url)
+        self.assertNotIn('cubiertos', url)
 
     def test_recent_sort_suffix(self):
         url = build_search_url(SEARCH, sort_recent=True)

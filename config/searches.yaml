@@ -36,15 +36,17 @@ searches:
       - departamentos
       - ph
     locations:
-      - belgrano
-      - colegiales
+      - nunez
       - saavedra
+      - las-canitas
       - palermo
       - villa-crespo
+      - colegiales
     rooms_min: 3
     rooms_max: 4
-    m2_min: 85
-    m2_max: 120
+    m2_min: 80
+    m2_max: null          # no maximum; omit or leave null
+    m2_type: cubiertos    # total | cubiertos
     price_min: 250000
     price_max: 360000
     currency: dolar
@@ -57,11 +59,12 @@ searches:
   #     - departamentos
   #     - ph
   #   locations:
-  #     - belgrano
+  #     - nunez
   #   rooms_min: 3
   #   rooms_max: 4
-  #   m2_min: 85
-  #   m2_max: 120
+  #   m2_min: 80
+  #   m2_max: null
+  #   m2_type: cubiertos
   #   price_min: 250000
   #   price_max: 360000
   #   currency: dolar

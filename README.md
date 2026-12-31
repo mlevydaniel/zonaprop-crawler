@@ -47,9 +47,9 @@ Edit `config/searches.yaml`.
 Search 1, `compra-depto`, is enabled:
 
 - venta / departamentos and PH (`types: [departamentos, ph]`)
-- Belgrano, Colegiales, Saavedra, Palermo, Villa Crespo
+- Núñez, Saavedra, Las Cañitas, Palermo, Villa Crespo, Colegiales
 - 3 or 4 ambientes
-- 85–120 m²
+- at least 80 m² cubiertos (`m2_min: 80`, `m2_type: cubiertos`; `m2_max` optional)
 - USD 250,000–360,000
 
 A second search is left as a commented placeholder.

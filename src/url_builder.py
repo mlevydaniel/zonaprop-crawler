@@ -46,12 +46,13 @@ def build_search_url(search: dict, sort_recent: bool = False) -> str:
 
     m2_min = search.get('m2_min')
     m2_max = search.get('m2_max')
+    m2_unit = _m2_unit(search)
     if m2_min and m2_max:
-        parts.append(f'{m2_min}-{m2_max}-m2')
+        parts.append(f'{m2_min}-{m2_max}-{m2_unit}')
     elif m2_min:
-        parts.append(f'mas-{m2_min}-m2')
+        parts.append(f'mas-{m2_min}-{m2_unit}')
     elif m2_max:
-        parts.append(f'menos-{m2_max}-m2')
+        parts.append(f'menos-{m2_max}-{m2_unit}')
 
     price_min = search.get('price_min')
     price_max = search.get('price_max')
@@ -67,6 +68,19 @@ def build_search_url(search: dict, sort_recent: bool = False) -> str:
         parts.append('orden-publicado-descendente')
 
     return f"{BASE_URL}/{'-'.join(str(p) for p in parts)}.html"
+
+
+def _m2_unit(search: dict) -> str:
+    """Zonaprop surface slug: total m2, or covered m2 (`m2-cubiertos`)."""
+    raw = (
+        search.get('m2_type')
+        or search.get('surface')
+        or 'total'
+    )
+    value = str(raw).strip().lower()
+    if value in ('cubiertos', 'cubierta', 'covered', 'm2-cubiertos'):
+        return 'm2-cubiertos'
+    return 'm2'
 
 
 def with_recent_sort(url: str) -> str:
