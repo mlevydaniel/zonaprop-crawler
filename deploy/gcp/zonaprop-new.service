@@ -1,0 +1,21 @@
+[Unit]
+Description=Zonaprop new-listings pass (no full liveness crawl)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=zonaprop
+Group=zonaprop
+WorkingDirectory=/opt/zonaprop-crawler
+EnvironmentFile=/etc/zonaprop-tracker.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/xvfb-run -a /opt/zonaprop-crawler/venv/bin/python -m zonaprop run --search all --mode new --report-dir /opt/zonaprop-crawler/storage/reports
+Nice=10
+TimeoutStartSec=2h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=zonaprop-new
+
+[Install]
+WantedBy=multi-user.target

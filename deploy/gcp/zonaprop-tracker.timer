@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Zonaprop tracker every morning (America/Argentina/Buenos_Aires)
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Persistent=true
+RandomizedDelaySec=120
+Unit=zonaprop-tracker.service
+
+[Install]
+WantedBy=timers.target
