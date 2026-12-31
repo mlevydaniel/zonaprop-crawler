@@ -17,6 +17,7 @@ from src.utils import (
     parse_feature_number,
     parse_int,
     absolute_zonaprop_url,
+    usable_address,
 )
 
 
@@ -225,7 +226,7 @@ class ZonapropRepository(ListingRepository):
             price=clean_price_string(price_text) if price_text else None,
             currency=get_currency_type(price_text) if price_text else None,
             expenses=clean_expenses_string(safe_extract(card, '[data-qa="expensas"]')),
-            location_address=(
+            location_address=usable_address(
                 safe_extract(card, 'div.postingAddress')
                 or safe_extract(card, '[class*="location-address"]')
             ),
@@ -369,13 +370,16 @@ class ZonapropRepository(ListingRepository):
         if description:
             details['description'] = description.get_text('\n', strip=True)
 
-        location = soup.select_one('.section-location-property, #map-section h4, h4')
+        location = soup.select_one('.section-location-property, #map-section h4')
         if location:
             location_text = location.get_text(' ', strip=True)
-            if location_text:
-                details['location_address'] = location_text.split(',')[0].strip()
-                if ',' in location_text:
-                    details['location_area'] = location_text.split(',', 1)[1].strip()
+            address = usable_address(location_text.split(',')[0] if location_text else None)
+            if address:
+                details['location_address'] = address
+            if location_text and ',' in location_text:
+                area = location_text.split(',', 1)[1].strip()
+                if area and 'contact' not in area.lower():
+                    details['location_area'] = area
 
         img = soup.select_one('img[src*="zonapropcdn.com/avisos"]')
         if img and img.get('src'):
@@ -389,7 +393,7 @@ class ZonapropRepository(ListingRepository):
         if label_match:
             details['publication_label'] = label_match.group(1)
 
-        price_block = soup.select_one('.price-value, .price-items')
+        price_block = soup.select_one('.price-value, .price-items, [data-qa="POSTING_CARD_PRICE"]')
         if price_block:
             price_text = price_block.get_text(' ', strip=True)
             cleaned = clean_price_string(price_text)

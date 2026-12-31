@@ -3,17 +3,24 @@ from typing import Optional
 
 
 def clean_price_string(price_str):
+    """
+    Extract a numeric price from noisy text.
+
+    Handles values such as 'USD 319.000' and
+    'venta  319000 Avisarme si baja de precio'.
+    """
     if not price_str:
         return None
-    cleaned = (
-        price_str.replace('$', '')
-        .replace('USD', '')
-        .replace('ARS', '')
-        .replace('.', '')
-        .replace(',', '')
-        .strip()
-    )
-    return cleaned or None
+    text = str(price_str)
+    tagged = re.search(r'(?:USD|ARS|\$)\s*([\d\.]+)', text, flags=re.IGNORECASE)
+    if tagged:
+        digits = tagged.group(1).replace('.', '')
+        return digits or None
+    # Fall back to the first thousand-separated or plain integer.
+    match = re.search(r'\d{1,3}(?:\.\d{3})+|\d+', text)
+    if not match:
+        return None
+    return match.group().replace('.', '')
 
 
 def get_currency_type(price_str):
@@ -119,6 +126,70 @@ def absolute_zonaprop_url(href: Optional[str]) -> Optional[str]:
     if href.startswith('/'):
         return f'https://www.zonaprop.com.ar{href}'
     return f'https://www.zonaprop.com.ar/{href}'
+
+
+PLACEHOLDER_ADDRESS_MARKERS = (
+    'contacta al anunciante',
+    'contactá al anunciante',
+    'consultar direccion',
+    'consultar dirección',
+    'direccion no disponible',
+    'dirección no disponible',
+)
+
+HEADLINE_ADDRESS_MARKERS = (
+    'ambiente',
+    'ambientes',
+    'dormitorio',
+    'dormitorios',
+    'estrenar',
+    'luminoso',
+    'luminosos',
+    'venta',
+    'alquiler',
+    'duplex',
+    'dúplex',
+    'departamento',
+)
+
+
+def _fold_text(value: str) -> str:
+    return (
+        value.lower()
+        .replace('á', 'a')
+        .replace('é', 'e')
+        .replace('í', 'i')
+        .replace('ó', 'o')
+        .replace('ú', 'u')
+    )
+
+
+def usable_address(value: Optional[str]) -> Optional[str]:
+    """
+    Return a street address, or None if the text is a placeholder or headline.
+
+    Zonaprop sometimes puts the listing title in the card address slot, and
+    detail pages may show 'Contactá al anunciante' instead of a street.
+    """
+    if not value:
+        return None
+    text = ' '.join(str(value).split()).strip(' ,')
+    if not text:
+        return None
+    folded = _fold_text(text)
+    if any(marker in folded for marker in PLACEHOLDER_ADDRESS_MARKERS):
+        return None
+    # A lone room count such as "3 Ambientes" is not a street number.
+    has_street_number = bool(re.search(r'\bal\s+\d+\b|\b\d{2,5}\b', folded))
+    looks_like_headline = (
+        len(text) > 60
+        or any(_fold_text(marker) in folded for marker in HEADLINE_ADDRESS_MARKERS)
+    )
+    if looks_like_headline and not has_street_number:
+        return None
+    if looks_like_headline and len(text) > 80:
+        return None
+    return text
 
 
 def price_per_m2(price, m2_total) -> Optional[float]:
