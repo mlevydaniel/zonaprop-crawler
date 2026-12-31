@@ -5,6 +5,8 @@
 #   GCP_PROJECT / GOOGLE_CLOUD_PROJECT
 #   BQ_DATASET
 #   GCS_BUCKET
+#   ZONAPROP_PROXY_URL
+#   ZONAPROP_PROXY_MODE   # off | fallback | always
 
 bigquery:
   project_id: ""          # filled from GCP_PROJECT if empty
@@ -27,6 +29,11 @@ crawler:
   # Safety cap for NEW mode. Null means "until known listings / last page".
   new_mode_max_pages: null
   liveness_max_pages: null
+
+# Optional residential proxy. Disabled by default.
+proxy:
+  mode: off
+  url: ""
 
 searches:
   - name: compra-depto

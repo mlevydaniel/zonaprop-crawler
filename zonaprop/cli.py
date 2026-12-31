@@ -98,12 +98,19 @@ def cmd_run(args) -> int:
         logger.error('Storage init failed: %s', exc)
         return EXIT_STORAGE
 
-    service = ScraperService(
-        min_delay_seconds=float(crawler_cfg.get('min_delay_seconds', 3)),
-        max_delay_seconds=float(crawler_cfg.get('max_delay_seconds', 7)),
-        request_timeout_ms=int(crawler_cfg.get('request_timeout_ms', 45000)),
-        max_retries=int(crawler_cfg.get('max_retries', 3)),
-    )
+    proxy_cfg = config.get('proxy') or {}
+    try:
+        service = ScraperService(
+            min_delay_seconds=float(crawler_cfg.get('min_delay_seconds', 3)),
+            max_delay_seconds=float(crawler_cfg.get('max_delay_seconds', 7)),
+            request_timeout_ms=int(crawler_cfg.get('request_timeout_ms', 45000)),
+            max_retries=int(crawler_cfg.get('max_retries', 3)),
+            proxy_mode=proxy_cfg.get('mode') or 'off',
+            proxy_url=proxy_cfg.get('url') or None,
+        )
+    except Exception as exc:
+        logger.error('Configuration error: %s', exc)
+        return EXIT_CONFIG
     repository = ZonapropRepository(
         service,
         skip_developments=bool(crawler_cfg.get('skip_developments', True)),
@@ -159,6 +166,16 @@ def cmd_run(args) -> int:
     finally:
         service.close()
 
+    fetch_stats = service.stats_snapshot()
+    logger.info(
+        "Fetch stats: challenges=%s proxy_requests=%s requests_ok=%s/%s proxy_mode=%s",
+        fetch_stats.get('cloudflare_challenges'),
+        fetch_stats.get('proxy_requests'),
+        fetch_stats.get('requests_ok'),
+        fetch_stats.get('requests_attempted'),
+        fetch_stats.get('proxy_mode'),
+    )
+
     payload = build_report_payload(
         report_date=today,
         search_results=search_results,
@@ -168,6 +185,7 @@ def cmd_run(args) -> int:
             'dry_run': dry_run,
             'success': success,
             'max_pages': args.max_pages,
+            'fetch': fetch_stats,
         },
     )
     markdown = render_markdown(payload)

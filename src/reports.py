@@ -70,8 +70,16 @@ def render_markdown(payload: Dict) -> str:
         f"- Mode: `{run.get('mode')}`",
         f"- Dry run: `{run.get('dry_run')}`",
         f"- Success: `{run.get('success')}`",
-        '',
     ])
+    fetch = run.get('fetch') or {}
+    if fetch:
+        lines.extend([
+            f"- Proxy mode: `{fetch.get('proxy_mode', 'off')}`",
+            f"- Cloudflare challenges hit: {fetch.get('cloudflare_challenges', 0)}",
+            f"- Requests that used the proxy: {fetch.get('proxy_requests', 0)}",
+            f"- Successful fetches: {fetch.get('requests_ok', 0)} / {fetch.get('requests_attempted', 0)}",
+        ])
+    lines.append('')
 
     for search in payload.get('searches') or []:
         name = search.get('name')

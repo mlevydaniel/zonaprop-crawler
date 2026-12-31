@@ -14,7 +14,7 @@ BigQuery and to a **GCS bucket**.
 
 The original one-shot JSON export is still available as `python main.py`.
 
-VM provisioning and scheduling are intentionally left for a later change.
+VM provisioning lives in `deploy/gcp/` on this follow-up branch.
 
 ## Features
 
@@ -181,6 +181,12 @@ other scripts/              # Telegram / notebook helpers (unchanged)
   `xvfb-run`.
 - Datacenter IPs can still be challenged. If a run exits with code 3, check
   the logs before trusting liveness/delist results.
+- This follow-up branch waits for Cloudflare challenges to clear, restarts the
+  browser session on repeated challenges, and optionally retries through a
+  residential proxy (`ZONAPROP_PROXY_MODE=off|fallback|always`,
+  `ZONAPROP_PROXY_URL`). Proxy mode is off by default. When the proxy is used,
+  images, fonts and media are blocked. Challenge and proxy counts are written
+  to the daily report.
 
 ## Limitations
 

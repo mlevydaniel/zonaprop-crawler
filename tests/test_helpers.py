@@ -1,5 +1,6 @@
 import unittest
 
+from src.services import parse_proxy_url, proxy_log_label
 from src.url_builder import build_search_url, page_url, with_recent_sort
 from src.utils import clean_price_string, parse_int, price_per_m2
 
@@ -48,6 +49,20 @@ class UtilsTests(unittest.TestCase):
 
     def test_price_per_m2(self):
         self.assertEqual(price_per_m2(319000, 99), 3222.22)
+
+
+class ProxyConfigTests(unittest.TestCase):
+    def test_parse_proxy_url_with_auth(self):
+        settings = parse_proxy_url('http://alice:secret@proxy.example:8000')
+        self.assertEqual(settings['server'], 'http://proxy.example:8000')
+        self.assertEqual(settings['username'], 'alice')
+        self.assertEqual(settings['password'], 'secret')
+
+    def test_proxy_log_label_hides_credentials(self):
+        label = proxy_log_label('http://alice:secret@proxy.example:8000')
+        self.assertEqual(label, 'http://proxy.example:8000')
+        self.assertNotIn('secret', label)
+        self.assertNotIn('alice', label)
 
 
 if __name__ == '__main__':

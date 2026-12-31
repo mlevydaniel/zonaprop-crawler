@@ -21,6 +21,7 @@ def load_config(path: Optional[str] = None) -> Dict[str, Any]:
     config.setdefault('bigquery', {})
     config.setdefault('gcs', {})
     config.setdefault('crawler', {})
+    config.setdefault('proxy', {})
     config.setdefault('searches', [])
 
     project = (
@@ -36,6 +37,20 @@ def load_config(path: Optional[str] = None) -> Dict[str, Any]:
     config['bigquery']['dataset'] = dataset
     config['gcs']['bucket'] = bucket
     config['gcs'].setdefault('reports_prefix', 'reports')
+
+    proxy_mode = (
+        os.environ.get('ZONAPROP_PROXY_MODE')
+        or config['proxy'].get('mode')
+        or 'off'
+    ).strip().lower()
+    proxy_url = os.environ.get('ZONAPROP_PROXY_URL') or config['proxy'].get('url') or ''
+    if proxy_mode not in ('off', 'fallback', 'always'):
+        raise ValueError("proxy mode must be one of: off, fallback, always")
+    if proxy_mode != 'off' and not proxy_url:
+        raise ValueError('ZONAPROP_PROXY_URL is required when proxy mode is fallback or always')
+    config['proxy']['mode'] = proxy_mode
+    config['proxy']['url'] = proxy_url
+
     config['_config_path'] = config_path
     return config
 
