@@ -50,7 +50,7 @@ searches:
     m2_type: cubiertos    # total | cubiertos
     published_within: 2   # NEW mode only: 2 = desde ayer
     price_min: 250000
-    price_max: 360000
+    price_max: 385000
     currency: dolar
 
   # Search 2 placeholder — filters come later.
