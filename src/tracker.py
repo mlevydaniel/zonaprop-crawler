@@ -62,15 +62,26 @@ class Tracker:
         Walk results sorted by most recent publication and fetch details only
         for listing IDs that are not already stored.
 
-        Pagination stops when a full page contains no unknown PROPERTY cards.
-        A single known ID does not stop the crawl, because Zonaprop pins
-        "Super destacado" cards at the top even when sorting by date.
+        When the search sets `published_within`, the URL includes Zonaprop's
+        publication-date filter and NEW walks every page of that smaller
+        result set. Pagination then stops on an empty page, the last page,
+        or the optional `--max-pages` / `new_mode_max_pages` safety cap.
+
+        Without a date filter, pagination still stops when a full page
+        contains no unknown PROPERTY cards. A single known ID does not stop
+        the crawl, because Zonaprop pins "Super destacado" cards at the top
+        even when sorting by date.
         """
         today = today or today_ba()
         search_name = search['name']
-        start_url = build_search_url(search, sort_recent=True)
+        use_date_filter = search.get('published_within') not in (None, '', False)
+        start_url = build_search_url(
+            search,
+            sort_recent=True,
+            published_filter=use_date_filter,
+        )
         known_ids = self.storage.known_listing_ids(search_name)
-        cap = max_pages or self.crawler_config.get('new_mode_max_pages')
+        cap = max_pages if max_pages is not None else self.crawler_config.get('new_mode_max_pages')
 
         logger.info("NEW mode for %s starting at %s", search_name, start_url)
         run_id = str(uuid.uuid4())
@@ -99,16 +110,20 @@ class Tracker:
                 if not meta.get('ok'):
                     raise CrawlError(f'Failed to fetch new-listings page {page_num}: {url}')
 
+                card_count = meta.get('card_count', 0)
                 if page_num == 1:
-                    if meta.get('card_count', 0) == 0:
+                    if card_count == 0:
+                        if use_date_filter:
+                            stop_reason = 'empty_page'
+                            break
                         raise CrawlError(f'First results page had no listing cards: {url}')
                     total_results = meta.get('total_results')
-                    page_size = meta.get('card_count') or 1
+                    page_size = card_count or 1
 
                 unknown = [item for item in listings if item.id not in known_ids]
                 logger.info(
                     "NEW mode %s page %s: %s cards, %s unknown",
-                    search_name, page_num, len(listings), len(unknown),
+                    search_name, page_num, card_count, len(unknown),
                 )
 
                 for item in unknown:
@@ -121,14 +136,17 @@ class Tracker:
                     observations.append(self._observation(today, item, search_name, 'new'))
                     known_ids.add(item.id)
 
-                if not unknown:
-                    stop_reason = 'page_already_known'
-                    break
-                if not listings:
+                if card_count == 0:
                     stop_reason = 'empty_page'
                     break
                 if total_results and page_size and page_num * page_size >= total_results:
                     stop_reason = 'last_page'
+                    break
+                if page_size and card_count < page_size:
+                    stop_reason = 'last_page'
+                    break
+                if not use_date_filter and not unknown:
+                    stop_reason = 'page_already_known'
                     break
                 page_num += 1
 

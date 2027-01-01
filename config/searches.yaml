@@ -24,8 +24,9 @@ crawler:
   # liveness runs in which it was missing. 1 = first missing day.
   delist_after_missing_runs: 1
   skip_developments: true
-  # Safety cap for NEW mode. Null means "until known listings / last page".
-  new_mode_max_pages: null
+  # Safety cap for NEW mode. With published_within, NEW walks every page of
+  # the date-filtered search until an empty page, the last page, or this cap.
+  new_mode_max_pages: 10
   liveness_max_pages: null
 
 searches:
@@ -47,6 +48,7 @@ searches:
     m2_min: 80
     m2_max: null          # no maximum; omit or leave null
     m2_type: cubiertos    # total | cubiertos
+    published_within: 2   # NEW mode only: 2 = desde ayer
     price_min: 250000
     price_max: 360000
     currency: dolar
@@ -65,6 +67,7 @@ searches:
   #   m2_min: 80
   #   m2_max: null
   #   m2_type: cubiertos
+  #   published_within: 2
   #   price_min: 250000
   #   price_max: 360000
   #   currency: dolar

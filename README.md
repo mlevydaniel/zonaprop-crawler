@@ -51,6 +51,7 @@ Search 1, `compra-depto`, is enabled:
 - 3 or 4 ambientes
 - at least 80 m² cubiertos (`m2_min: 80`, `m2_type: cubiertos`; `m2_max` optional)
 - USD 250,000–360,000
+- NEW mode only: published since yesterday (`published_within: 2` → `publicado-hace-menos-de-2-dias`)
 
 A second search is left as a commented placeholder.
 

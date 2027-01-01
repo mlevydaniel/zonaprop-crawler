@@ -6,6 +6,7 @@ from src.models import Listing
 from src.reports import build_report_payload, render_markdown
 from src.repositories import ZonapropRepository
 from src.storage import listing_to_row
+from src.tracker import Tracker
 from src.url_builder import build_search_url, page_url, with_recent_sort
 from src.utils import (
     absolute_https_url,
@@ -28,6 +29,7 @@ SEARCH = {
     'm2_min': 80,
     'm2_max': None,
     'm2_type': 'cubiertos',
+    'published_within': 2,
     'price_min': 250000,
     'price_max': 360000,
     'currency': 'dolar',
@@ -76,6 +78,23 @@ class UrlBuilderTests(unittest.TestCase):
         search['types'] = ['departamentos']
         url = build_search_url(search, sort_recent=False)
         self.assertTrue(url.startswith('https://www.zonaprop.com.ar/departamentos-venta-'))
+
+    def test_liveness_url_omits_publication_filter(self):
+        url = build_search_url(SEARCH, sort_recent=False, published_filter=False)
+        self.assertNotIn('publicado-hace-menos-de-2-dias', url)
+
+    def test_new_mode_url_inserts_publication_filter_before_price(self):
+        url = build_search_url(SEARCH, sort_recent=True, published_filter=True)
+        self.assertEqual(
+            url,
+            'https://www.zonaprop.com.ar/departamentos-ph-venta-nunez-saavedra-las-canitas-palermo-villa-crespo-colegiales-desde-3-hasta-4-ambientes-mas-80-m2-cubiertos-publicado-hace-menos-de-2-dias-250000-360000-dolar-orden-publicado-descendente.html',
+        )
+
+    def test_published_within_one_day_slug(self):
+        search = dict(SEARCH)
+        search['published_within'] = 1
+        url = build_search_url(search, sort_recent=True, published_filter=True)
+        self.assertIn('-publicado-hace-menos-de-1-dia-', url)
 
 
 class UtilsTests(unittest.TestCase):
@@ -248,6 +267,115 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIsNone(payload['searches'][0]['new_listings'][0]['address'])
         self.assertIn('Address: s/d', render_markdown(payload))
+
+
+def _listing(listing_id):
+    return Listing(
+        id=str(listing_id),
+        date=date.today(),
+        price='300000',
+        currency='USD',
+        url=f'https://www.zonaprop.com.ar/example-{listing_id}.html',
+    )
+
+
+class FakeRepository:
+    def __init__(self, pages):
+        self.pages = pages
+        self.fetched = []
+        self.detail_ids = []
+
+    def scrape_page_with_meta(self, url, enrich_details=False):
+        self.fetched.append(url)
+        page_num = 1
+        if '-pagina-' in url:
+            page_num = int(url.rsplit('-pagina-', 1)[1].split('.', 1)[0])
+        if page_num > len(self.pages):
+            return [], {'ok': True, 'card_count': 0, 'total_results': None}
+        listings, total = self.pages[page_num - 1]
+        return list(listings), {
+            'ok': True,
+            'card_count': len(listings),
+            'total_results': total,
+        }
+
+    def scrape_listing_details(self, url):
+        self.detail_ids.append(url)
+        return {}
+
+
+class FakeStorage:
+    def __init__(self, known=None):
+        self.known = set(known or [])
+        self.saved = []
+        self.observations = []
+        self.runs = []
+
+    def known_listing_ids(self, search_name):
+        return set(self.known)
+
+    def upsert_listings(self, rows):
+        self.saved.extend(rows)
+        for row in rows:
+            self.known.add(row['listing_id'])
+
+    def write_observations(self, rows):
+        self.observations.extend(rows)
+
+    def write_crawl_run(self, row):
+        self.runs.append(row)
+
+    def get_listing(self, search_name, listing_id):
+        return None
+
+
+class NewModePaginationTests(unittest.TestCase):
+    def test_date_filter_walks_known_pages_until_last_page(self):
+        pages = [
+            ([_listing('1'), _listing('2')], 3),
+            ([_listing('3')], 3),
+        ]
+        repo = FakeRepository(pages)
+        storage = FakeStorage(known={'1', '2'})
+        tracker = Tracker(repo, storage, {'new_mode_max_pages': 10})
+        result = tracker.run_new_mode(SEARCH, today=date(2027, 1, 1))
+
+        self.assertEqual(len(repo.fetched), 2)
+        self.assertIn('publicado-hace-menos-de-2-dias', repo.fetched[0])
+        self.assertEqual(result['new_mode']['stop_reason'], 'last_page')
+        self.assertEqual([row['listing_id'] for row in result['new_listings']], ['3'])
+        self.assertEqual(repo.detail_ids, ['https://www.zonaprop.com.ar/example-3.html'])
+
+    def test_date_filter_stops_on_empty_page(self):
+        pages = [
+            ([_listing('1'), _listing('2')], None),
+            ([], None),
+        ]
+        repo = FakeRepository(pages)
+        tracker = Tracker(repo, FakeStorage(), {'new_mode_max_pages': 10})
+        result = tracker.run_new_mode(SEARCH, today=date(2027, 1, 1))
+        self.assertEqual(len(repo.fetched), 2)
+        self.assertEqual(result['new_mode']['stop_reason'], 'empty_page')
+
+    def test_date_filter_respects_max_pages_cap(self):
+        pages = [
+            ([_listing('1'), _listing('2')], 30),
+            ([_listing('3'), _listing('4')], 30),
+            ([_listing('5'), _listing('6')], 30),
+        ]
+        repo = FakeRepository(pages)
+        tracker = Tracker(repo, FakeStorage(), {'new_mode_max_pages': 10})
+        result = tracker.run_new_mode(SEARCH, max_pages=2, today=date(2027, 1, 1))
+        self.assertEqual(len(repo.fetched), 2)
+        self.assertEqual(result['new_mode']['stop_reason'], 'max_pages')
+        self.assertEqual(len(result['new_listings']), 4)
+
+    def test_empty_first_page_is_ok_with_date_filter(self):
+        repo = FakeRepository([([], 0)])
+        tracker = Tracker(repo, FakeStorage(), {'new_mode_max_pages': 10})
+        result = tracker.run_new_mode(SEARCH, today=date(2027, 1, 1))
+        self.assertEqual(result['new_listings'], [])
+        self.assertEqual(result['new_mode']['stop_reason'], 'empty_page')
 
 
 class TimestampTests(unittest.TestCase):
