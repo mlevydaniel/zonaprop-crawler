@@ -13,11 +13,10 @@ logger = logging.getLogger(__name__)
 
 def main():
     """
-    Command-line entry point for the Zonaprop scraping tool.
+    Command-line entry point for the original one-shot Zonaprop scraper.
 
-    This function parses CLI arguments, wires up the scraping components
-    (`ScraperService`, `ZonapropRepository`, `ScraperManager`), runs the
-    scraping process and persists the results to a JSON file.
+    The daily tracker lives in `python -m zonaprop run`. This script is kept
+    so the original JSON export still works.
 
     CLI arguments:
         --max_pages: Maximum number of result pages to traverse.
@@ -34,10 +33,13 @@ def main():
     logger.info(f"Starting scraping process with max_pages={args.max_pages}, output={args.output}, url={args.url}")
 
     scraper_service = ScraperService()
-    repository = ZonapropRepository(scraper_service)
-    manager = ScraperManager(repository)
-
-    listings = manager.scrape(args.url, max_pages=args.max_pages)
+    try:
+        scraper_service.start()
+        repository = ZonapropRepository(scraper_service)
+        manager = ScraperManager(repository)
+        listings = manager.scrape(args.url, max_pages=args.max_pages)
+    finally:
+        scraper_service.close()
 
     if listings:
         with open(args.output, 'w', encoding='utf-8') as f:

@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from typing import List, Optional
-from datetime import date
+from datetime import date, datetime
 
 
 @dataclass
@@ -32,6 +32,13 @@ class Listing:
     publisher_name: Optional[str] = None
     publisher_id: Optional[str] = None
     publisher_url: Optional[str] = None
+    title: Optional[str] = None
+    photo_url: Optional[str] = None
+    publication_date: Optional[str] = None
+    publication_label: Optional[str] = None
+    search_name: Optional[str] = None
+    posting_type: Optional[str] = None
+    property_type: Optional[str] = None
 
     def update_details(self, details: dict):
         """
@@ -44,18 +51,31 @@ class Listing:
             details: Dictionary where keys correspond to attribute names
                 on the `Listing` class and values contain the new data.
         """
+        from src.utils import usable_address
+
         for key, value in details.items():
-            if hasattr(self, key):
-                setattr(self, key, value)
-            else:
+            if not hasattr(self, key):
                 print(f"Warning: Attribute '{key}' not found in Listing class")
+                continue
+            if key == 'location_address':
+                incoming = usable_address(value)
+                current = usable_address(self.location_address)
+                # Keep a real card address; never replace it with a placeholder
+                # or a listing headline from the detail page.
+                if incoming is None:
+                    continue
+                if current is not None:
+                    continue
+                setattr(self, key, incoming)
+                continue
+            setattr(self, key, value)
 
     def to_dict(self):
         """
         Convert the listing to a JSON-serializable dictionary.
 
-        Private attributes and `None` values are omitted. The `date`
-        attribute is converted to ISO 8601 string representation.
+        Private attributes and `None` values are omitted. Date values
+        are converted to ISO 8601 string representation.
 
         Returns:
             A dictionary representation of the listing suitable for JSON.
@@ -64,6 +84,7 @@ class Listing:
             key: value for key, value in self.__dict__.items()
             if not key.startswith('_') and value is not None
         }
-        if 'date' in result:
-            result['date'] = result['date'].isoformat()
+        for key, value in list(result.items()):
+            if isinstance(value, (date, datetime)):
+                result[key] = value.isoformat()
         return result

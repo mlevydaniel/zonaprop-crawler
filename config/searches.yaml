@@ -1,0 +1,75 @@
+# Named Zonaprop searches for the daily tracker.
+# Prefer Zonaprop's own URL filters. You can also paste a full `url`.
+#
+# Environment overrides:
+#   GCP_PROJECT / GOOGLE_CLOUD_PROJECT
+#   BQ_DATASET
+#   GCS_BUCKET
+
+bigquery:
+  project_id: ""          # filled from GCP_PROJECT if empty
+  dataset: zonaprop
+  location: US
+
+gcs:
+  bucket: ""              # filled from GCS_BUCKET if empty; reports go to gs://<bucket>/reports/
+  reports_prefix: reports
+
+crawler:
+  min_delay_seconds: 3
+  max_delay_seconds: 7
+  request_timeout_ms: 45000
+  max_retries: 3
+  # Mark a listing as delisted only after this many consecutive successful
+  # liveness runs in which it was missing. 1 = first missing day.
+  delist_after_missing_runs: 1
+  skip_developments: true
+  # Safety cap for NEW mode. With published_within, NEW walks every page of
+  # the date-filtered search until an empty page, the last page, or this cap.
+  new_mode_max_pages: 10
+  liveness_max_pages: null
+
+searches:
+  - name: compra-depto
+    enabled: true
+    operation: venta
+    types:
+      - departamentos
+      - ph
+    locations:
+      - nunez
+      - saavedra
+      - las-canitas
+      - palermo
+      - villa-crespo
+      - colegiales
+    rooms_min: 3
+    rooms_max: 4
+    m2_min: 80
+    m2_max: null          # no maximum; omit or leave null
+    m2_type: cubiertos    # total | cubiertos
+    published_within: 2   # NEW mode only: 2 = desde ayer
+    price_min: 250000
+    price_max: 385000
+    currency: dolar
+
+  # Search 2 placeholder — filters come later.
+  # - name: compra-depto-2
+  #   enabled: false
+  #   operation: venta
+  #   types:
+  #     - departamentos
+  #     - ph
+  #   locations:
+  #     - nunez
+  #   rooms_min: 3
+  #   rooms_max: 4
+  #   m2_min: 80
+  #   m2_max: null
+  #   m2_type: cubiertos
+  #   published_within: 2
+  #   price_min: 250000
+  #   price_max: 360000
+  #   currency: dolar
+  #   # Or paste a Zonaprop URL copied from the browser:
+  #   # url: "https://www.zonaprop.com.ar/departamentos-venta-...."
